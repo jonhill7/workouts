@@ -1,6 +1,6 @@
 # Workout Log
 
-A local-first recreation of the Android FitNotes app as an installable PWA.
+A local-first, FitNotes-compatible workout log, built as an installable PWA.
 All data lives on your phone (IndexedDB) — no accounts, no cloud database, no
 server. New features ship by pushing to this repo; the deployed app updates
 itself on the next launch.
@@ -175,6 +175,11 @@ they pass.
    the deploy stamps the commit onto the service worker's version.
 3. Push to `main` → tests run → Pages deploys → phone shows "Update ready" on
    next open.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled sql.js engine (`app/vendor/`) is
+also MIT licensed; its notice is included in the same file.
 
 ## Roadmap ideas
 
