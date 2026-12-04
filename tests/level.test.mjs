@@ -134,7 +134,7 @@ test('time-in-reps exercise exports level as weight and round-trips', () => {
   assert.equal(setKey('stationary bike', back), setKey('stationary bike', sets[0]));
 });
 
-// Jonathan's stationary bike: weight = level, reps = tenths of a mile until
+// A typical stationary-bike history: weight = level, reps = tenths of a mile until
 // a gap in 2020–2023, reps = minutes after it.
 const bike = [
   { id: 1, date: '2019-03-01', level: 5, reps: 26, time: 600, weight: 0, distance: 0 },   // 2.6 mi, 10 min
