@@ -35,14 +35,32 @@ test('weight_reps PRs: more reps at the same weight, first time at a rep count',
     set('2024-12-18', 20 * lb, 10), // first set: PR
     set('2024-12-18', 20 * lb, 10), // repeat: not a PR
     set('2026-11-21', 20 * lb, 12), // first 12-rep set, and more reps at 20 lbs
-    set('2026-11-22', 20 * lb, 11), // first 11-rep set: PR
+    set('2026-11-22', 20 * lb, 11), // first 11-rep set, but 20 × 12 already beats it: not a PR
     set('2026-11-23', 20 * lb, 11), // repeat: not a PR
     set('2026-11-24', 25 * lb, 12), // heavier for 12: PR
     set('2026-11-25', 25 * lb, 13), // first 13: PR (and more reps at 25 lbs)
     set('2026-11-26', 15 * lb, 12), // lighter for 12, first time at 15 lbs: not a PR
   ];
   assert.deepEqual([...computePRIds(sets, 'weight_reps')],
-    [sets[0].id, sets[2].id, sets[3].id, sets[5].id, sets[6].id]);
+    [sets[0].id, sets[2].id, sets[5].id, sets[6].id]);
+});
+
+// User report: Vertical Lunge (Right) 70 lbs × 2 got a trophy as the first
+// 2-rep set, even though 90 lbs × 4 and 70 lbs × 8 were done earlier.
+test('a first-time rep count is not a PR when heavier sets at more reps exist', () => {
+  const lb = 0.45359237;
+  const sets = [
+    set('2026-08-12', 70 * lb, 6),
+    set('2026-08-30', 90 * lb, 4),
+    set('2026-08-30', 90 * lb, 5),
+    set('2026-09-08', 70 * lb, 8),
+    set('2026-10-28', 70 * lb, 3),
+    set('2026-10-28', 70 * lb, 2),
+  ];
+  const prs = computePRIds(sets, 'weight_reps');
+  assert.ok(!prs.has(sets[4].id), '70 × 3 is not a PR');
+  assert.ok(!prs.has(sets[5].id), '70 × 2 is not a PR');
+  assert.equal(repRecords(sets).get(2).weight, 90 * lb);
 });
 
 // User report: Shrugs history showed trophies on PR days, but Records listed
