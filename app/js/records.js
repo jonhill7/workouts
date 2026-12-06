@@ -37,9 +37,11 @@ function workoutThresholds(sets, valueOf) {
 // set is a PR when its weight beats every earlier weight lifted for the same
 // or more reps ("you've never lifted this much for this many reps"), or when
 // it beats the most reps ever done at that same weight (20 lbs × 12 after
-// 20 lbs × 10 — a rep PR), or when it's the first set ever at its rep count
-// (so the very first set of an exercise is a PR too, and every rep count in
-// the Records tab starts with a trophy). Cardio: longest distance ever (or
+// 20 lbs × 10 — a rep PR). With nothing yet done at its rep count or more,
+// any weight beats the (empty) record, so the very first set of an exercise
+// is a PR too. A first-time rep count alone isn't enough: 70 lbs × 2 after
+// 90 lbs × 4 is no record, since 90 × 4 already proves 90 × 2 (the Records
+// tab's 2-rep row shows the 90 lb set). Cardio: longest distance ever (or
 // longest duration for distance-less sets); the very first set doesn't count.
 //
 // levelKind only matters for level types: 'resistance' compares within a
@@ -104,8 +106,7 @@ export function computePRIds(sortedSets, type, levelKind) {
     let prev = 0;
     for (const [r, w] of bestByReps) if (r >= s.reps && w > prev) prev = w;
     const prevReps = repsByWeight.get(wKey(s.weight)) || 0;
-    const newRepCount = !bestByReps.has(s.reps);
-    if (newRepCount || (prev > 0 && s.weight > prev + 1e-9) || (prevReps > 0 && s.reps > prevReps)) ids.add(s.id);
+    if (s.weight > prev + 1e-9 || (prevReps > 0 && s.reps > prevReps)) ids.add(s.id);
     if (s.weight > (bestByReps.get(s.reps) || 0)) bestByReps.set(s.reps, s.weight);
     if (s.reps > prevReps) repsByWeight.set(wKey(s.weight), s.reps);
   }
