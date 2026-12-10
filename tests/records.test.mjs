@@ -63,6 +63,28 @@ test('a first-time rep count is not a PR when heavier sets at more reps exist', 
   assert.equal(repRecords(sets).get(2).weight, 90 * lb);
 });
 
+// User report: Deadlift 195 × 10, 215 × 6 and 205 × 7 got trophies as the
+// most reps ever at those weights, though 205 × 10, 235 × 6 and 225 × 7 were
+// already on the Records tab. More reps at a weight is no PR when a heavier
+// set already went as many reps.
+test('more reps at a weight is not a PR when a heavier set did as many', () => {
+  const lb = 0.45359237;
+  const sets = [
+    set('2026-02-01', 235 * lb, 6),
+    set('2026-03-02', 225 * lb, 7),
+    set('2026-04-20', 205 * lb, 10),
+    set('2026-11-07', 205 * lb, 4),
+    set('2026-11-07', 205 * lb, 7),
+    set('2026-11-19', 215 * lb, 6),
+    set('2026-11-19', 235 * lb, 3),
+    set('2026-12-06', 195 * lb, 5),
+    set('2026-12-06', 195 * lb, 10),
+    set('2026-12-09', 185 * lb, 6),
+  ];
+  const prs = computePRIds(sets, 'weight_reps');
+  assert.deepEqual([...prs], [sets[0].id, sets[1].id, sets[2].id]);
+});
+
 // User report: Shrugs history showed trophies on PR days, but Records listed
 // only a single rep record — every heavier-day set was at 13+ reps, and the
 // table used to drop anything above 12 reps.
