@@ -55,8 +55,9 @@ any prior CSV import), per-exercise notes, and routines.
   per-exercise notes (setup, seat height…), workout-count + recency stats,
   and A–Z / Recent / Most-used sorting
 - **PR detection**: 🏆 marks any set that beats your previous best weight at
-  the same or higher reps (your first set at a new high rep count counts),
-  or beats your most reps at that weight (longest distance/duration for cardio),
+  the same or higher reps (your first set at a new high rep count counts, as
+  does more reps at the same weight unless a heavier set already went as many
+  reps; longest distance/duration for cardio),
   with a toast the moment you log one
 - **Guided classes**: five preloaded class-style programs — 💪 *Total Body*,
   🏋️ *Pump* (high-rep sculpt), 🧘 *Flow* (stretch & mobility), 🎯 *Core*, and

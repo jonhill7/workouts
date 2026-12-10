@@ -35,13 +35,14 @@ function workoutThresholds(sets, valueOf) {
 
 // PR detection. Walk the exercise's sets in chronological order; a strength
 // set is a PR when its weight beats every earlier weight lifted for the same
-// or more reps ("you've never lifted this much for this many reps"), or when
-// it beats the most reps ever done at that same weight (20 lbs × 12 after
-// 20 lbs × 10 — a rep PR). With nothing yet done at its rep count or more,
-// any weight beats the (empty) record, so the very first set of an exercise
-// is a PR too. A first-time rep count alone isn't enough: 70 lbs × 2 after
-// 90 lbs × 4 is no record, since 90 × 4 already proves 90 × 2 (the Records
-// tab's 2-rep row shows the 90 lb set). Cardio: longest distance ever (or
+// or more reps ("you've never lifted this much for this many reps"). With
+// nothing yet done at its rep count or more, any weight beats the (empty)
+// record, so the very first set of an exercise is a PR too, and so is more
+// reps at the same weight (20 lbs × 12 after 20 lbs × 10). Neither a
+// first-time rep count nor the most reps ever at a weight is enough when a
+// heavier set already went as many reps: 70 lbs × 2 after 90 lbs × 4, or
+// 195 lbs × 10 after 205 lbs × 10, is no record (the Records tab's row for
+// that rep count shows the heavier set). Cardio: longest distance ever (or
 // longest duration for distance-less sets); the very first set doesn't count.
 //
 // levelKind only matters for level types: 'resistance' compares within a
@@ -99,16 +100,12 @@ export function computePRIds(sortedSets, type, levelKind) {
     return ids;
   }
   const bestByReps = new Map();
-  const repsByWeight = new Map(); // weight (rounded, kg) -> most reps ever done at it
-  const wKey = w => Math.round(w * 1000);
   for (const s of sortedSets) {
     if (!(s.weight > 0) || !(s.reps > 0)) continue;
     let prev = 0;
     for (const [r, w] of bestByReps) if (r >= s.reps && w > prev) prev = w;
-    const prevReps = repsByWeight.get(wKey(s.weight)) || 0;
-    if (s.weight > prev + 1e-9 || (prevReps > 0 && s.reps > prevReps)) ids.add(s.id);
+    if (s.weight > prev + 1e-9) ids.add(s.id);
     if (s.weight > (bestByReps.get(s.reps) || 0)) bestByReps.set(s.reps, s.weight);
-    if (s.reps > prevReps) repsByWeight.set(wKey(s.weight), s.reps);
   }
   return ids;
 }
