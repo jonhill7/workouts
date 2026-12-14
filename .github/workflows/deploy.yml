@@ -44,7 +44,7 @@ jobs:
       cancel-in-progress: true
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,5 +62,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: app
+      # deploy-pages sometimes can't see the artifact that was just uploaded
+      # ("Fetching artifact metadata failed" / "No artifacts named
+      # github-pages"), see actions/deploy-pages#458. Wait and try once more.
       - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before retrying the deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+      - id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
