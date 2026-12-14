@@ -87,9 +87,19 @@ export function download(filename, content, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+// Chrome only lets navigator.share() hand over files whose extension is on a
+// short allowlist (images, audio, video, .pdf, .txt, .csv, …). .json is not on
+// it, so sharing a .json file fails with "NotAllowedError: Permission denied".
+// Shared backups therefore go out as plain text with a .txt extension; the
+// content is still the same JSON and Restore accepts it.
+export const SHARE_MIME = 'text/plain';
+export function shareableName(filename) {
+  return filename.endsWith('.txt') ? filename : `${filename}.txt`;
+}
+
 export function canShareFiles() {
   try {
-    const f = new File(['x'], 'x.json', { type: 'application/json' });
+    const f = new File(['x'], 'x.json.txt', { type: SHARE_MIME });
     return !!(navigator.canShare && navigator.canShare({ files: [f] }));
   } catch {
     return false;
@@ -97,8 +107,8 @@ export function canShareFiles() {
 }
 
 // Opens the Android share sheet — the route to Google Drive / Gmail backups.
-export async function shareFile(filename, content, mime) {
-  const file = new File([content], filename, { type: mime });
+export async function shareFile(filename, content) {
+  const file = new File([content], shareableName(filename), { type: SHARE_MIME });
   await navigator.share({ files: [file], title: filename });
 }
 

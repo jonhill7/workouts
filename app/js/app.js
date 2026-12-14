@@ -365,10 +365,15 @@ async function doBackupShare() {
   const data = await gatherBackupData();
   const json = exporter.buildJSONBackup({ ...data, settings: { ...S }, appVersion: APP_VERSION });
   try {
-    await exporter.shareFile(`workout-backup-${exporter.dateStamp()}.json`, json, 'application/json');
+    await exporter.shareFile(`workout-backup-${exporter.dateStamp()}.json`, json);
     await setSetting('lastBackupAt', Date.now());
   } catch (e) {
-    if (e && e.name !== 'AbortError') toast('Share failed: ' + e.message);
+    if (e && e.name === 'AbortError') return; // user closed the share sheet
+    // Sharing refused (e.g. the browser blocked it): don't lose the backup,
+    // save it to downloads instead.
+    exporter.download(`workout-backup-${exporter.dateStamp()}.json`, json, 'application/json');
+    await setSetting('lastBackupAt', Date.now());
+    toast(`Couldn't share (${e?.message || 'unknown error'}), saved to downloads instead`);
   }
 }
 
@@ -2681,7 +2686,7 @@ async function renderSettings() {
       <p class="setting-note center">Workout Log v${APP_VERSION}</p>
       <input type="file" id="file-csv" accept=".csv,text/csv" class="visually-hidden">
       <input type="file" id="file-db" class="visually-hidden">
-      <input type="file" id="file-json" accept=".json,application/json" class="visually-hidden">
+      <input type="file" id="file-json" accept=".json,application/json,.txt,text/plain" class="visually-hidden">
     </main>`;
 
   const root = $app();
