@@ -1,5 +1,5 @@
 // End-to-end smoke test: drives the real app in headless Chromium.
-// boot → log a set → CSV import → graph → CSV export → offline reload.
+// boot → log a set → year stats → CSV import → graph → CSV export → offline reload.
 //
 // Run: node tests/smoke.e2e.mjs
 // Needs the `playwright` package and a Chromium it can launch. CI installs
@@ -81,6 +81,14 @@ try {
     await page.click('[data-nav=back]'); // track → picker
     await page.click('[data-nav=back]'); // picker → home
     await page.locator('.wgroup-name', { hasText: 'Barbell Squat' }).waitFor();
+  });
+
+  await step('counts the logged set in this year\'s stats', async () => {
+    await page.click('#stats-btn');
+    await page.locator('.ys-tiles').waitFor();
+    assert.match(await page.locator('.topbar-title').textContent(), /^\d{4} so far$/);
+    assert.equal(await page.locator('.ys-tile .ys-value').first().textContent(), '1'); // 1 workout
+    await page.click('[data-nav=back]');
   });
 
   await step('imports a FitNotes CSV', async () => {
