@@ -24,8 +24,9 @@ import {
   PROGRAMS, COURSES, COURSE_EXERCISES, programById, courseById, programOfCourse,
   dayLabel, daySetCount, blockTarget, nextDayIndex, courseStreak, weekCount,
 } from './courses.js';
+import { allPRIds, yearStats, yearsWithData, sameDayYearBefore } from './yearstats.js';
 
-export const APP_VERSION = '1.16.0';
+export const APP_VERSION = '1.17.0';
 
 // ---------------------------------------------------------------------------
 // Small DOM + formatting helpers
@@ -42,6 +43,7 @@ const ICONS = {
   today: 'M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8h-1.5z',
   pencil: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
   plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
+  stats: 'M5 9.2h3V19H5V9.2zM10.6 5h2.8v14h-2.8V5zm5.6 8H19v6h-2.8v-6z',
   flame: 'M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z',
 };
 
@@ -497,6 +499,7 @@ async function renderHome() {
     ${header({
       title: 'Workout Log',
       right: `${state.date !== todayStr() ? `<button class="icon-btn" id="today-btn" title="Go to today">${icon('today')}</button>` : ''}
+              <button class="icon-btn" id="stats-btn" aria-label="Year stats">${icon('stats')}</button>
               <button class="icon-btn" id="routines-btn" aria-label="Routines">${icon('routines')}</button>
               <button class="icon-btn" id="cal-btn" aria-label="Pick date">${icon('calendar')}</button>
               <button class="icon-btn" id="settings-btn" aria-label="Settings">${icon('settings')}</button>`,
@@ -531,6 +534,7 @@ async function renderHome() {
   root.querySelector('#today-btn')?.addEventListener('click', () => { state.date = todayStr(); rerender(); });
   root.querySelector('#settings-btn').onclick = () => pushView(renderSettings);
   root.querySelector('#routines-btn').onclick = () => pushView(renderRoutines);
+  root.querySelector('#stats-btn').onclick = () => pushView(() => renderYear());
   root.querySelector('#fab-add').onclick = () => pushView(renderExercisePicker);
   root.querySelectorAll('.exercise-group').forEach(card => card.onclick = () => {
     const ex = exById.get(parseInt(card.dataset.ex, 10));
@@ -606,7 +610,9 @@ async function openCalendar() {
         Less
         <span class="cal-swatch cal-h1"></span><span class="cal-swatch cal-h2"></span><span class="cal-swatch cal-h3"></span><span class="cal-swatch cal-h4"></span>
         More
-      </div>`;
+      </div>
+      <button class="cal-year-link" id="cal-year">${y} stats ›</button>`;
+    root.querySelector('#cal-year').onclick = () => { close(); pushView(() => renderYear(y)); };
     root.querySelectorAll('[data-cal]').forEach(b => b.onclick = () => {
       let ny = y, nm = m + parseInt(b.dataset.cal, 10);
       if (nm === 0) { nm = 12; ny--; }
@@ -621,6 +627,151 @@ async function openCalendar() {
     });
   };
   draw();
+}
+
+// ---------------------------------------------------------------------------
+// Year stats — effort totals for the year so far (see yearstats.js), each
+// compared with the same point last year so early January isn't just a page
+// of zeros. Past years open as a full year in review.
+
+function fmtCount(n) { return Math.round(n).toLocaleString(); }
+
+function fmtDuration(sec) {
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60), m = min % 60;
+  return m ? `${fmtCount(h)} h ${m} min` : `${fmtCount(h)} h`;
+}
+
+function fmtVolume(kg) {
+  const v = kgToDisplay(kg);
+  return `${fmtCount(v)} ${getUnit()}`;
+}
+
+// "+12 vs 2025", "−3 vs 2025", "same as 2025"; empty when there's nothing to
+// compare with (no history last year).
+function deltaHTML(now, before, prevYear, hasPrev) {
+  if (!hasPrev) return '';
+  const d = Math.round(now) - Math.round(before);
+  if (d === 0) return `<span class="ys-delta">same as ${prevYear}</span>`;
+  return `<span class="ys-delta ${d > 0 ? 'ys-up' : 'ys-down'}">${d > 0 ? '▲' : '▼'} ${fmtCount(Math.abs(d))} vs ${prevYear}</span>`;
+}
+
+async function renderYear(year) {
+  const today = todayStr();
+  const thisYear = Number(today.slice(0, 4));
+  year = year || thisYear;
+  const [sets, exercises] = await Promise.all([db.getAll('sets'), allExercises()]);
+  const exById = new Map(exercises.map(e => [e.id, e]));
+  const prIds = allPRIds(sets, exercises);
+  const isCurrent = year === thisYear;
+  const through = isCurrent ? today : `${year}-12-31`;
+  const ys = yearStats({ sets, exercises, prIds, year, through });
+  const prevThrough = isCurrent ? sameDayYearBefore(through) : `${year - 1}-12-31`;
+  const prev = yearStats({ sets, exercises, prIds, year: year - 1, through: prevThrough });
+  const prevFull = isCurrent ? yearStats({ sets, exercises, prIds, year: year - 1 }) : prev;
+  const hasPrev = prevFull.sets > 0;
+  const years = yearsWithData(sets, thisYear).filter(y => y <= thisYear);
+
+  const tile = (label, value, sub, delta) => `
+    <div class="ys-tile">
+      <div class="ys-value">${value}</div>
+      <div class="ys-label">${label}${sub ? ` <span class="ys-sub">${sub}</span>` : ''}</div>
+      ${delta}
+    </div>`;
+  const tiles = [
+    tile('Workouts', fmtCount(ys.workouts), '', deltaHTML(ys.workouts, prev.workouts, year - 1, hasPrev)),
+    tile('Sets', fmtCount(ys.sets), '', deltaHTML(ys.sets, prev.sets, year - 1, hasPrev)),
+    tile('PRs 🏆', fmtCount(ys.prs), '', deltaHTML(ys.prs, prev.prs, year - 1, hasPrev)),
+    tile('Weeks trained', fmtCount(ys.weeksTrained), `of ${ys.weeksElapsed}`,
+      deltaHTML(ys.weeksTrained, prev.weeksTrained, year - 1, hasPrev)),
+  ].join('');
+
+  // Detail rows: only the ones this year's training actually has.
+  const rows = [];
+  const row = (label, value, note = '') => rows.push(`
+    <div class="setting-row ys-row"><span>${label}${note ? `<span class="row-sub">${note}</span>` : ''}</span><span class="ys-row-val">${value}</span></div>`);
+  const perWeek = ys.workouts / Math.max(1, ys.weeksElapsed);
+  row('Workouts per week', ys.workouts ? fmtNum(perWeek, 1) : '0');
+  row('Longest streak', `${ys.longestStreak} week${ys.longestStreak === 1 ? '' : 's'}`, 'weeks in a row with a workout');
+  if (isCurrent) row('Current streak', `${ys.currentStreak} week${ys.currentStreak === 1 ? '' : 's'}`);
+  if (ys.volumeKg > 0) row('Weight lifted', fmtVolume(ys.volumeKg), 'weight × reps, every set');
+  if (ys.reps > 0) row('Reps', fmtCount(ys.reps));
+  if (ys.timedSec > 0) {
+    const [, e, m, h] = ys.intensitySec;
+    const split = e + m + h > 0
+      ? [[h, 'hard'], [m, 'medium'], [e, 'easy']].filter(([v]) => v > 0).map(([v, l]) => `${fmtDuration(v)} ${l}`).join(' · ')
+      : '';
+    row('Cardio &amp; timed', fmtDuration(ys.timedSec), split);
+  }
+  if (ys.distanceM > 0) row('Distance', `${fmtNum(mToDisplayDist(ys.distanceM), 1)} ${distUnitLabel()}`);
+
+  // Workouts per month: one bar each, last year's month as a thin marker.
+  const maxMonth = Math.max(1, ...ys.months, ...(hasPrev ? prevFull.months : []));
+  const curMonth = isCurrent ? Number(today.slice(5, 7)) : 12;
+  const monthCols = ys.months.map((n, i) => {
+    const future = i + 1 > curMonth;
+    const p = prevFull.months[i];
+    const label = `${MONTHS[i]}: ${n} workout${n === 1 ? '' : 's'}${hasPrev ? ` (${year - 1}: ${p})` : ''}`;
+    return `
+      <div class="ys-mcol${future ? ' ys-future' : ''}" title="${label}" aria-label="${label}">
+        <div class="ys-mplot">
+          ${n ? `<div class="ys-mbar" style="height:${(n / maxMonth) * 100}%"></div>` : ''}
+          ${hasPrev && p ? `<div class="ys-mprev" style="bottom:${(p / maxMonth) * 100}%"></div>` : ''}
+        </div>
+        <div class="ys-mname">${MONTHS[i][0]}</div>
+        <div class="ys-mnum">${future ? '' : n}</div>
+      </div>`;
+  }).join('');
+
+  const top = ys.top.filter(t => exById.has(t.exerciseId)).slice(0, 5).map(t => `
+    <div class="list-row" data-goex="${t.exerciseId}">
+      <div class="row-label">
+        <div>${esc(exById.get(t.exerciseId).name)}</div>
+        <div class="row-stats">${t.days} workout${t.days === 1 ? '' : 's'} · ${fmtCount(t.sets)} set${t.sets === 1 ? '' : 's'}</div>
+      </div>
+      <span class="row-chevron">›</span>
+    </div>`).join('');
+
+  // In January the year that just ended is the interesting one: point at it.
+  const lastYearCard = isCurrent && today.slice(5, 7) === '01' && hasPrev ? `
+    <button class="ys-review" data-year="${year - 1}">
+      <span>Your ${year - 1} in review ›</span>
+      <span class="ys-review-sub">${fmtCount(prevFull.workouts)} workouts · ${fmtCount(prevFull.sets)} sets · ${fmtCount(prevFull.prs)} PRs</span>
+    </button>` : '';
+
+  const compareNote = !hasPrev ? ''
+    : isCurrent ? `Compared with ${year - 1} through ${MONTHS[Number(through.slice(5, 7)) - 1].slice(0, 3)} ${Number(through.slice(8))}.`
+    : `Compared with all of ${year - 1}.`;
+
+  $app().innerHTML = `
+    ${header({ title: isCurrent ? `${year} so far` : `${year} in review`, showBack: true })}
+    <main class="content settings ys">
+      ${years.length > 1 ? `
+        <div class="ys-years">
+          ${years.map(y => `<button class="chip${y === year ? ' chip-active' : ''}" data-year="${y}">${y}</button>`).join('')}
+        </div>` : ''}
+      ${lastYearCard}
+      <div class="ys-tiles">${tiles}</div>
+      ${compareNote ? `<p class="setting-note">${compareNote}</p>` : ''}
+      <div class="settings-section">Effort</div>
+      ${rows.join('')}
+      <div class="settings-section">Workouts by month</div>
+      <div class="ys-months">${monthCols}</div>
+      ${hasPrev ? `<p class="setting-note"><span class="ys-key-bar"></span> ${year} <span class="ys-key-prev"></span> ${year - 1}</p>` : ''}
+      ${top ? `<div class="settings-section">Most trained</div>${top}` : ''}
+    </main>`;
+
+  const root = $app();
+  wireHeader(root);
+  root.querySelectorAll('[data-year]').forEach(b => b.onclick = () => {
+    const y = Number(b.dataset.year);
+    replaceView(() => renderYear(y));
+  });
+  root.querySelectorAll('[data-goex]').forEach(r => r.onclick = () => {
+    const id = Number(r.dataset.goex);
+    pushView(() => renderExercise(id, 'track'));
+  });
 }
 
 // ---------------------------------------------------------------------------

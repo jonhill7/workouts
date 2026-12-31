@@ -147,6 +147,15 @@ any prior CSV import), per-exercise notes, and routines.
   intensity (a hard set also counts for medium and easy) and the most time in
   one workout. CSV exports carry the intensity as a comment tag ("[Hard] …"),
   which imports read back
+- **Year stats** (bar-chart icon on the log screen, or *stats* under the
+  calendar): the year so far as workouts, sets, 🏆 PRs and weeks trained
+  (Monday-start weeks with at least one workout), each compared with the same
+  date last year. Below: workouts per week, longest and current week streaks,
+  weight lifted (weight × reps), reps, cardio/timed minutes (with the hard /
+  medium / easy split for Intensity / Time sets), distance, workouts per month
+  against last year, and the most-trained exercises. Past years open as a
+  full year in review, and all of January offers a one-tap link to the year
+  that just ended
 - Rest timer with vibration
 - kg/lbs display toggle (stored metric internally, like FitNotes)
 - Works fully offline; light + dark theme
@@ -170,7 +179,7 @@ avoids, so backups are one tap instead:
 ```sh
 for f in tests/*.test.mjs; do node "$f"; done   # unit tests (importer, .fitnotes parser,
                                                 # streaks, courses, records, levels,
-                                                # intensity)
+                                                # intensity, year stats)
 node tests/smoke.e2e.mjs                        # end-to-end smoke test (needs playwright)
 python3 -m http.server -d app 8000              # run locally at http://localhost:8000
 ```

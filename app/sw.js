@@ -4,7 +4,7 @@
 // (an "Update ready" toast offers an immediate reload). Bump the number here
 // alongside APP_VERSION in js/app.js when you want a new visible version.
 
-const VERSION = 'v1.16.0';
+const VERSION = 'v1.17.0';
 const CACHE = `workout-log-${VERSION}`;
 
 const ASSETS = [
@@ -22,6 +22,7 @@ const ASSETS = [
   './js/streaks.js',
   './js/courses.js',
   './js/intensity.js',
+  './js/yearstats.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
