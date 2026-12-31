@@ -641,3 +641,25 @@ button { font: inherit; color: inherit; background: none; border: none; cursor: 
 }
 .toast-action { display: flex; align-items: center; gap: 10px; }
 .toast-out { opacity: 0; }
+
+/* ---- intensity / time ---- */
+.int-1 { --int: #2e7d32; }   /* easy */
+.int-2 { --int: #ef6c00; }   /* medium */
+.int-3 { --int: #c62828; }   /* hard */
+.int-picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.int-pick {
+  height: 52px; border-radius: 3px; font-size: 16px; font-weight: 500;
+  background: var(--field-bg); color: var(--int);
+  border: 2px solid color-mix(in srgb, var(--int) 45%, var(--field-border));
+}
+.int-picked { background: var(--int); color: #fff; border-color: var(--int); }
+.int-badge {
+  display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 500;
+  color: #fff; background: var(--int);
+}
+.int-thresholds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.int-preview { margin: 4px 0 10px; }
+.int-row { display: grid; grid-template-columns: 76px 70px 1fr; align-items: center; gap: 8px; padding: 5px 0; font-size: 14px; color: var(--ink-2); border-bottom: 1px solid var(--hairline); }
+.int-range { text-align: right; font-variant-numeric: tabular-nums; }
+.check-row { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--ink-2); margin: 4px 0 10px; }
+.check-row input { flex: none; margin-top: 3px; }

@@ -130,6 +130,23 @@ any prior CSV import), per-exercise notes, and routines.
   .fitnotes import converts those rows automatically** (and stays
   duplicate-safe), and CSV exports write the level back through the same
   field, keeping them FitNotes-compatible
+- **Intensity / Time** exercise type for cardio: log each set as **Easy**,
+  **Medium** or **Hard** plus a time. Switching an existing exercise to it
+  offers to sort its history into the three buckets: pick the number that
+  said how hard a set was (level, weight, reps, distance, or speed from
+  distance ÷ time) and where medium and hard start (the thresholds start at
+  thirds of your history, with a live preview of each bucket). Each set keeps
+  its original numbers, so you can re-sort later (⋮ → Edit → *Sort history*)
+  or switch back; the rule is saved, so future FitNotes imports are sorted
+  the same way. Bike-style history (weight = level, reps = minutes) can have
+  its minutes moved into Time in the same step. The Score is a training load,
+  minutes × 1 easy, × 2 medium, × 3 hard (the three-zone TRIMP), with every
+  set of the day added in full, so an interval session logged as warm-up +
+  hard + cool-down counts as one workout. 🏆 marks a set longer than any
+  before at its intensity or harder; Records lists the longest set per
+  intensity (a hard set also counts for medium and easy) and the most time in
+  one workout. CSV exports carry the intensity as a comment tag ("[Hard] …"),
+  which imports read back
 - Rest timer with vibration
 - kg/lbs display toggle (stored metric internally, like FitNotes)
 - Works fully offline; light + dark theme
@@ -152,7 +169,8 @@ avoids, so backups are one tap instead:
 
 ```sh
 for f in tests/*.test.mjs; do node "$f"; done   # unit tests (importer, .fitnotes parser,
-                                                # streaks, courses, records, levels)
+                                                # streaks, courses, records, levels,
+                                                # intensity)
 node tests/smoke.e2e.mjs                        # end-to-end smoke test (needs playwright)
 python3 -m http.server -d app 8000              # run locally at http://localhost:8000
 ```

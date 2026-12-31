@@ -2,6 +2,7 @@
 // or IndexedDB — so this module is unit-testable under Node.
 
 import { LEVEL_TYPES } from './importer.js';
+import { INTENSITY_WEIGHT } from './intensity.js';
 
 // Set-numbered exercises (level types whose level is the set number, i.e.
 // levelKind !== 'resistance') are judged per workout rather than per set
@@ -49,6 +50,20 @@ function workoutThresholds(sets, valueOf) {
 // level, anything else treats the level as a set number (see splitWorkouts).
 export function computePRIds(sortedSets, type, levelKind) {
   const ids = new Set();
+  if (type === 'intensity_time') {
+    // Longest time at this intensity or harder, like weight × reps with
+    // intensity in place of reps: 30 hard minutes also beat every medium
+    // and easy record up to 30 minutes. The very first set doesn't count.
+    const best = [0, 0, 0, 0]; // best[i] -> longest time at intensity i
+    for (const s of sortedSets) {
+      const i = s.intensity || 0;
+      if (!(i > 0) || !(s.time > 0)) continue;
+      const prev = Math.max(...best.slice(i));
+      if (prev > 0 && s.time > prev) ids.add(s.id);
+      best[i] = Math.max(best[i], s.time);
+    }
+    return ids;
+  }
   if (type === 'distance_time') {
     let bestDist = 0, bestTime = 0;
     for (const s of sortedSets) {
@@ -162,6 +177,37 @@ export function setCountRecords(sortedSets, type) {
   return best;
 }
 
+// Records for Intensity / Time, for the Records tab: per intensity, the
+// longest set at that intensity or harder (30 hard minutes prove you can go
+// 30 minutes at medium), and the most time in one workout at that intensity.
+// Returns [{ intensity, longest, mostInDay }] for intensities 3, 2, 1, where
+// longest is a set and mostInDay is { time, date }; either may be null.
+export function intensityRecords(sets) {
+  const longest = [null, null, null, null];
+  const byDay = new Map(); // `${intensity}|${date}` -> seconds
+  for (const s of sets) {
+    const i = s.intensity || 0;
+    if (!(i > 0) || !(s.time > 0)) continue;
+    if (!longest[i] || s.time > longest[i].time) longest[i] = s;
+    const k = `${i}|${s.date}`;
+    byDay.set(k, (byDay.get(k) || 0) + s.time);
+  }
+  const out = [];
+  let carry = null;
+  for (const i of [3, 2, 1]) {
+    if (longest[i] && (!carry || longest[i].time > carry.time)) carry = longest[i];
+    let mostInDay = null;
+    for (const [k, time] of byDay) {
+      const [ki, date] = k.split('|');
+      if (Number(ki) === i && (!mostInDay || time > mostInDay.time || (time === mostInDay.time && date < mostInDay.date))) {
+        mostInDay = { time, date };
+      }
+    }
+    out.push({ intensity: i, longest: carry, mostInDay });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Workout Score — one number per (exercise, workout day), higher is better,
 // so a day can be compared with any other day of the same exercise. Each set
@@ -184,6 +230,11 @@ export function setCountRecords(sortedSets, type) {
 //   resistance level level × minutes (or × distance, or × reps) in one set, so
 //                    harder levels count for more. Assumes a higher level is
 //                    harder, as on machines (elliptical, bike).
+//   intensity / time minutes × 1 (easy), 2 (medium) or 3 (hard): a training
+//                    load (Lucia's three-zone TRIMP). These sets ADD UP in
+//                    full instead of halving (decay 1), since an interval
+//                    workout logged as warm-up + hard + cool-down is one
+//                    session, and 2 × 20 hard minutes is twice the work.
 //
 // Returns [{ date, score }] in date order, days without a score left out.
 
@@ -211,8 +262,12 @@ export function riegelTime(timeSec, distM, targetM = EQUIV_DIST_M) {
 // (see dayScore); otherwise later sets add their full scoreOf.
 // mode is the Score's unit: 'e1rm' (kg), 'speed' (5K-equivalent m/s),
 // 'distance' (m), 'time' (sec), 'reps', or for resistance levels
-// 'levelTime' (level × minutes) / 'levelReps' (level × reps).
+// 'levelTime' (level × minutes) / 'levelReps' (level × reps), or 'load'
+// (intensity-weighted minutes). decay, when present, replaces SET_DECAY.
 export function scoreInfo(sets, type, levelKind) {
+  if (type === 'intensity_time') {
+    return { mode: 'load', decay: 1, scoreOf: intensityLoad };
+  }
   if (type === 'distance_time') {
     if (sets.some(s => s.distance > 0 && s.time > 0)) {
       return { mode: 'speed', scoreOf: s => { const t = riegelTime(s.time, s.distance); return t > 0 ? EQUIV_DIST_M / t : 0; } };
@@ -236,22 +291,26 @@ export function scoreInfo(sets, type, levelKind) {
 
 export const SET_DECAY = 0.5;
 
+// One Intensity / Time set's training load: minutes × 1, 2 or 3.
+export const intensityLoad = s => ((INTENSITY_WEIGHT[s.intensity || 0] || 0) * (s.time || 0)) / 60;
+
 // One day's Score from its sets, ranked by set score: the best set's full
 // score, then each later set's extraOf (default: its full score) × ½, ¼, …
-export function dayScore(daySets, scoreOf, extraOf = scoreOf) {
+// decay 1 adds every set in full (Intensity / Time).
+export function dayScore(daySets, scoreOf, extraOf = scoreOf, decay = SET_DECAY) {
   return daySets.map(s => ({ s, v: scoreOf(s) || 0 })).filter(x => x.v > 0).sort((a, b) => b.v - a.v)
-    .reduce((sum, x, i) => sum + (i === 0 ? x.v : (extraOf(x.s) || 0) * SET_DECAY ** i), 0);
+    .reduce((sum, x, i) => sum + (i === 0 ? x.v : (extraOf(x.s) || 0) * decay ** i), 0);
 }
 
 export function workoutScores(sets, type, levelKind) {
-  const { scoreOf, extraOf } = scoreInfo(sets, type, levelKind);
+  const { scoreOf, extraOf, decay } = scoreInfo(sets, type, levelKind);
   const byDate = new Map();
   for (const s of sets) {
     if (!byDate.has(s.date)) byDate.set(s.date, []);
     byDate.get(s.date).push(s);
   }
   return [...byDate.keys()].sort()
-    .map(date => ({ date, score: dayScore(byDate.get(date), scoreOf, extraOf) }))
+    .map(date => ({ date, score: dayScore(byDate.get(date), scoreOf, extraOf, decay) }))
     .filter(p => p.score > 0);
 }
 

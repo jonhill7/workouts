@@ -8,7 +8,12 @@ import {
 import { loadSqlJs, looksLikeSQLite, parseFitNotesDB } from './fitnotes-db.js';
 import {
   computePRIds, repRecords, setCountRecords, workoutScores, dayScore, scoreBar, scoreInfo, epley1RM, EQUIV_DIST_M,
+  intensityRecords,
 } from './records.js';
+import {
+  INTENSITIES, INTENSITY_SOURCES, INTENSITY_WEIGHT, intensityLabel, sourceValue, convertToIntensity,
+  suggestThresholds, previewConversion, importIntensityRow,
+} from './intensity.js';
 import * as exporter from './exporter.js';
 import { renderLineChart } from './charts.js';
 import {
@@ -159,7 +164,7 @@ function displayDistToM(v) { return isMetric() ? v * 1000 : v * 1609.344; }
 // changes labels, prefill behavior and record wording.
 const typeUsesLevel = t => LEVEL_TYPES.has(t);
 const typeUsesReps = t => t === 'weight_reps' || t === 'level_reps';
-const typeUsesTime = t => t === 'distance_time' || t === 'level_time' || t === 'level_distance';
+const typeUsesTime = t => t === 'distance_time' || t === 'level_time' || t === 'level_distance' || t === 'intensity_time';
 const typeUsesDist = t => t === 'distance_time' || t === 'level_distance';
 const levelNoun = ex => ex.levelKind === 'resistance' ? 'Level' : 'Set';
 const levelFieldTitle = ex => ex.levelKind === 'resistance' ? 'RESISTANCE LEVEL' : 'SET #';
@@ -185,6 +190,9 @@ function describeCols(s, ex) {
     ];
   }
   if (ex.type === 'level_reps') return [`${levelNoun(ex)} ${s.level || 0}`, `${s.reps} reps`];
+  if (ex.type === 'intensity_time') {
+    return [intensityLabel(s.intensity) || '— intensity', s.time > 0 ? timeToString(s.time) : '—'];
+  }
   if (ex.type === 'level_time') {
     return [`${levelNoun(ex)} ${s.level || 0}`, s.time > 0 ? timeToString(s.time) : '—'];
   }
@@ -864,8 +872,11 @@ async function exerciseEditor(existing, defaultCategoryId) {
         <option value="level_reps" ${existing?.type === 'level_reps' ? 'selected' : ''}>Set/Level × Reps (bodyweight, bands)</option>
         <option value="level_time" ${existing?.type === 'level_time' ? 'selected' : ''}>Level / Time (machine resistance)</option>
         <option value="level_distance" ${existing?.type === 'level_distance' ? 'selected' : ''}>Level / Distance (machine resistance)</option>
+        <option value="intensity_time" ${existing?.type === 'intensity_time' ? 'selected' : ''}>Intensity / Time (easy, medium, hard)</option>
       </select>
     </label>
+    ${existing?.type === 'intensity_time' ? `
+      <button class="btn btn-ghost btn-block" data-act="resort">Sort history into easy / medium / hard…</button>` : ''}
     <label class="field-label" id="exe-lvlkind-wrap" ${typeUsesLevel(existing?.type) ? '' : 'hidden'}>Level means
       <select id="exe-lvlkind" class="text-input">
         <option value="set" ${existing?.levelKind !== 'resistance' ? 'selected' : ''}>Set number (1st set, 2nd set…)</option>
@@ -882,6 +893,11 @@ async function exerciseEditor(existing, defaultCategoryId) {
       <button class="btn btn-primary" data-act="save">Save</button>
     </div>`);
   el.querySelector('[data-act=cancel]').onclick = close;
+  el.querySelector('[data-act=resort]')?.addEventListener('click', async () => {
+    close();
+    await offerIntensityConversion(existing, { force: true });
+    rerender();
+  });
   el.querySelector('#exe-type').onchange = () => {
     el.querySelector('#exe-lvlkind-wrap').hidden = !typeUsesLevel(el.querySelector('#exe-type').value);
   };
@@ -901,6 +917,11 @@ async function exerciseEditor(existing, defaultCategoryId) {
       rec.levelKind = el.querySelector('#exe-lvlkind').value;
       rec.levelFrom = rec.levelFrom || DEFAULT_LEVEL_SOURCE[type];
     }
+    // Leaving a level type for Intensity / Time: remember how its levels
+    // reach FitNotes, so exports and imports still read them.
+    if (type === 'intensity_time' && existing && typeUsesLevel(existing.type)) {
+      rec.levelFrom = rec.levelFrom || DEFAULT_LEVEL_SOURCE[existing.type];
+    }
     try {
       rec.id = await db.put('exercises', rec);
     } catch {
@@ -908,7 +929,9 @@ async function exerciseEditor(existing, defaultCategoryId) {
       return;
     }
     close();
-    if (type === 'level_distance' && existing && existing.type !== 'level_distance' && typeUsesLevel(existing.type)) {
+    if (type === 'intensity_time' && existing && existing.type !== 'intensity_time') {
+      await offerIntensityConversion(rec);
+    } else if (type === 'level_distance' && existing && existing.type !== 'level_distance' && typeUsesLevel(existing.type)) {
       await offerDistanceConversion(rec);
     } else if (typeUsesLevel(type) && existing && !typeUsesLevel(existing.type)) {
       await offerLevelConversion(rec);
@@ -993,6 +1016,107 @@ async function offerLevelConversion(ex) {
       await db.put('exercises', { ...ex, levelFrom: source });
       close();
       toast(`Converted ${candidates.length} sets — future imports convert automatically`);
+      resolve();
+    };
+  });
+}
+
+// Sorting an exercise's history into easy / medium / hard when it becomes
+// Intensity / Time (or again later, from the exercise editor). The user picks
+// which number says how hard a set was (level, weight, speed…) and two
+// thresholds. Nothing is thrown away: the original numbers stay on each set,
+// so a re-sort with other thresholds, or switching the type back, still
+// works. The rule is saved on the exercise (intensityFrom) so every future
+// FitNotes import is sorted the same way.
+async function offerIntensityConversion(ex, { force = false } = {}) {
+  const sets = await setsForExercise(ex.id);
+  const fmtV = v => fmtNum(v, v >= 10 ? 0 : 1);
+  const has = src => sets.some(s => sourceValue({ source: src }, s, ex.levelFrom) > 0);
+  const sources = Object.keys(INTENSITY_SOURCES).filter(has);
+  if (!sources.length) {
+    if (force) toast('No logged numbers to sort by');
+    return;
+  }
+  const prefer = [
+    'level', isMetric() ? 'weight_kg' : 'weight_lbs', isMetric() ? 'speed_kmh' : 'speed_mph',
+    isMetric() ? 'distance_km' : 'distance_mi', 'reps',
+  ];
+  const saved = ex.intensityFrom;
+  let source = saved && sources.includes(saved.source) ? saved.source : prefer.find(p => sources.includes(p)) || sources[0];
+  const valuesFor = src => sets.map(s => sourceValue({ source: src }, s, ex.levelFrom));
+  let th = saved && saved.source === source ? { medium: saved.medium, hard: saved.hard } : suggestThresholds(valuesFor(source));
+  // Bike style: the minutes were logged as Reps and there's no time.
+  const repsNoTime = sets.filter(s => s.reps > 0 && !(s.time > 0)).length;
+  let timeFromReps = saved ? !!saved.timeFromReps : repsNoTime > 0 && sets.every(s => !(s.time > 0));
+
+  await new Promise(resolve => {
+    const { el, close } = openModal(`
+      <h3>Sort history into easy / medium / hard?</h3>
+      <p class="modal-body">Pick the number that says how hard each logged set of <strong>${esc(ex.name)}</strong> was, and where medium and hard start. Each set keeps its original numbers, so you can re-sort with other thresholds any time (⋮ → Edit).</p>
+      <label class="field-label">Sort by
+        <select id="int-src" class="text-input">
+          ${sources.map(id => `<option value="${id}" ${id === source ? 'selected' : ''}>${esc(INTENSITY_SOURCES[id].label)}</option>`).join('')}
+        </select>
+      </label>
+      <div class="int-thresholds">
+        <label class="field-label">Medium from
+          <input type="number" inputmode="decimal" step="any" min="0" id="int-med" class="text-input">
+        </label>
+        <label class="field-label">Hard from
+          <input type="number" inputmode="decimal" step="any" min="0" id="int-hard" class="text-input">
+        </label>
+      </div>
+      ${repsNoTime ? `
+        <label class="check-row"><input type="checkbox" id="int-reps-time" ${timeFromReps ? 'checked' : ''}>
+          Time was logged as Reps (minutes) on ${repsNoTime} set${repsNoTime === 1 ? '' : 's'} with no time</label>` : ''}
+      <div class="int-preview" id="int-preview"></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" data-act="skip">Not now</button>
+        <button class="btn btn-primary" data-act="convert">Sort</button>
+      </div>`);
+    const srcSel = el.querySelector('#int-src');
+    const medIn = el.querySelector('#int-med');
+    const hardIn = el.querySelector('#int-hard');
+    const okBtn = el.querySelector('[data-act=convert]');
+    const rule = () => ({ source, medium: th.medium, hard: th.hard, timeFromReps });
+    const fillInputs = () => { medIn.value = fmtV(th.medium); hardIn.value = fmtV(th.hard); };
+    const draw = () => {
+      const unit = INTENSITY_SOURCES[source].unit;
+      const p = previewConversion(rule(), sets, ex.levelFrom);
+      const valid = th.medium > 0 && th.hard > th.medium;
+      okBtn.disabled = !valid;
+      const range = b => (b.count ? (b.min === b.max ? fmtV(b.min) : `${fmtV(b.min)}–${fmtV(b.max)}`) + (unit ? ` ${unit}` : '') : '');
+      el.querySelector('#int-preview').innerHTML = (valid ? p.buckets.map(b => `
+        <div class="int-row"><span class="int-badge int-${b.id}">${b.label}</span>
+          <span>${b.count} set${b.count === 1 ? '' : 's'}</span><span class="int-range">${esc(range(b))}</span></div>`).join('')
+        : '<p class="modal-body">Hard has to start above medium.</p>')
+        + (p.noValue ? `<p class="modal-body">${p.noValue} set${p.noValue === 1 ? ' has' : 's have'} no ${esc(INTENSITY_SOURCES[source].label.toLowerCase())} and ${p.noValue === 1 ? 'keeps its' : 'keep their'} intensity as is.</p>` : '')
+        + (valid && p.noTime ? `<p class="modal-body">⚠ ${p.noTime} sorted set${p.noTime === 1 ? ' has' : 's have'} no time, so ${p.noTime === 1 ? 'it scores' : 'they score'} 0 until you add one.</p>` : '');
+    };
+    srcSel.onchange = () => {
+      source = srcSel.value;
+      th = suggestThresholds(valuesFor(source));
+      fillInputs();
+      draw();
+    };
+    medIn.oninput = () => { th.medium = parseFloat(medIn.value) || 0; draw(); };
+    hardIn.oninput = () => { th.hard = parseFloat(hardIn.value) || 0; draw(); };
+    const repsTime = el.querySelector('#int-reps-time');
+    if (repsTime) repsTime.onchange = () => { timeFromReps = repsTime.checked; draw(); };
+    fillInputs();
+    draw();
+    el.querySelector('[data-act=skip]').onclick = () => { close(); resolve(); };
+    okBtn.onclick = async () => {
+      const r = rule();
+      const changed = [];
+      for (const s of sets) {
+        const c = convertToIntensity(r, s, ex.levelFrom);
+        if (c !== s) changed.push(c);
+      }
+      await db.bulkPut('sets', changed);
+      await db.put('exercises', { ...ex, intensityFrom: r });
+      close();
+      toast(`Sorted ${changed.length} set${changed.length === 1 ? '' : 's'} — future imports sort the same way`);
       resolve();
     };
   });
@@ -1256,7 +1380,8 @@ async function renderTrackTab(body, ex) {
   let selectedId = draft.selectedId && daySets.some(s => s.id === draft.selectedId) ? draft.selectedId : null;
 
   // Prefill from: selected set > draft > last set today > last workout
-  let pre = { weight: '', reps: '', dist: '', timeH: '', timeM: '', timeS: '', level: '', comment: '' };
+  const usesIntensity = ex.type === 'intensity_time';
+  let pre = { weight: '', reps: '', dist: '', timeH: '', timeM: '', timeS: '', level: '', intensity: '', comment: '' };
   const fillFrom = s => {
     pre = {
       weight: s.weight > 0 ? fmtWeight(s.weight) : '',
@@ -1264,6 +1389,7 @@ async function renderTrackTab(body, ex) {
       dist: s.distance > 0 ? fmtNum(mToDisplayDist(s.distance)) : '',
       ...timeParts(s.time),
       level: s.level > 0 ? String(s.level) : '',
+      intensity: s.intensity > 0 ? String(s.intensity) : '',
       comment: s.comment || '',
     };
   };
@@ -1289,6 +1415,15 @@ async function renderTrackTab(body, ex) {
       : `<span class="ex-note-empty">${icon('pencil')}Add note</span>`}</button>
     <div class="track-wrap">
     <div class="track-date">${esc(fmtDateLong(state.date))}</div>
+    ${usesIntensity ? `
+      <div class="field-block">
+        <div class="field-title">INTENSITY</div>
+        <div class="int-picker" role="radiogroup" aria-label="Intensity">
+          ${INTENSITIES.map(i => `<button class="int-pick int-${i.id}${pre.intensity === String(i.id) ? ' int-picked' : ''}" role="radio"
+            aria-checked="${pre.intensity === String(i.id)}" data-intensity="${i.id}">${i.label}</button>`).join('')}
+        </div>
+        <input type="hidden" id="in-intensity" value="${esc(pre.intensity)}">
+      </div>` : ''}
     ${usesLevel ? `
       <div class="field-block">
         <div class="field-title">${levelFieldTitle(ex)}</div>
@@ -1384,6 +1519,7 @@ async function renderTrackTab(body, ex) {
     dist: parseFloat(val('#in-dist')) || 0,
     time: readTime(),
     level: parseInt(val('#in-level'), 10) || 0,
+    intensity: parseInt(val('#in-intensity'), 10) || 0,
     comment: val('#in-comment').trim(),
   });
   const saveDraft = () => {
@@ -1392,10 +1528,19 @@ async function renderTrackTab(body, ex) {
       weight: val('#in-weight'), reps: val('#in-reps'),
       dist: val('#in-dist'),
       timeH: val('#in-time-h'), timeM: val('#in-time-m'), timeS: val('#in-time-s'),
-      level: val('#in-level'), comment: val('#in-comment'),
+      level: val('#in-level'), intensity: val('#in-intensity'), comment: val('#in-comment'),
     };
   };
   body.querySelectorAll('input').forEach(i => i.addEventListener('input', saveDraft));
+  body.querySelectorAll('[data-intensity]').forEach(b => b.onclick = () => {
+    body.querySelector('#in-intensity').value = b.dataset.intensity;
+    body.querySelectorAll('[data-intensity]').forEach(o => {
+      const on = o === b;
+      o.classList.toggle('int-picked', on);
+      o.setAttribute('aria-checked', String(on));
+    });
+    saveDraft();
+  });
 
   // Numeric keypads can't easily clear a field first, so focusing a number
   // box selects its whole value — typing simply replaces it.
@@ -1424,6 +1569,11 @@ async function renderTrackTab(body, ex) {
 
   const buildRecord = base => {
     const v = readInputs();
+    // Intensity / Time keeps a set's other numbers (a converted set's
+    // original level or weight), so a later re-sort still has them.
+    if (usesIntensity) {
+      return { ...base, exerciseId: ex.id, date: state.date, intensity: v.intensity, time: v.time, comment: v.comment };
+    }
     return {
       ...base,
       exerciseId: ex.id,
@@ -1446,7 +1596,10 @@ async function renderTrackTab(body, ex) {
       toast(ex.levelKind === 'resistance' ? 'Enter the resistance level' : 'Enter the set number');
       return;
     }
-    const newId = await db.put('sets', buildRecord({ seq: nextSeq() }));
+    if (usesIntensity && !v.intensity) { toast('Pick easy, medium or hard'); return; }
+    if (usesIntensity && v.time <= 0) { toast('Enter a time'); return; }
+    const newId = await db.put('sets', buildRecord(usesIntensity
+      ? { weight: 0, reps: 0, distance: 0, level: 0, seq: nextSeq() } : { seq: nextSeq() }));
     delete trackDraft[ex.id];
     const after = await setsForExercise(ex.id);
     if (computePRIds(after, ex.type, ex.levelKind).has(newId)) toast('🏆 New personal record!');
@@ -1459,7 +1612,7 @@ async function renderTrackTab(body, ex) {
   });
   body.querySelector('#btn-update')?.addEventListener('click', async () => {
     const orig = daySets.find(s => s.id === selectedId);
-    await db.put('sets', buildRecord({ id: orig.id, seq: orig.seq }));
+    await db.put('sets', buildRecord(usesIntensity ? orig : { id: orig.id, seq: orig.seq }));
     delete trackDraft[ex.id];
     rerender();
   });
@@ -1568,6 +1721,12 @@ const GRAPH_METRICS = {
     ['maxLevel', 'Max Level'],
     ['pace', 'Pace'],
   ],
+  intensity_time: [
+    ['score', 'Score'],
+    ['totalTime', 'Total Time'],
+    ['hardTime', 'Hard Time'],
+    ['avgIntensity', 'Avg Intensity'],
+  ],
 };
 const GRAPH_RANGES = [
   ['3m', '3M', 91], ['6m', '6M', 182], ['1y', '1Y', 365],
@@ -1595,7 +1754,7 @@ async function renderGraphTab(body, ex) {
   const agg = (daySets, metric) => {
     switch (metric) {
       case 'score': {
-        const score = dayScore(daySets, info.scoreOf, info.extraOf);
+        const score = dayScore(daySets, info.scoreOf, info.extraOf, info.decay);
         return score > 0 ? scoreDisplay(info, score).value : 0;
       }
       case 'maxWeight': return kgToDisplay(Math.max(...daySets.map(s => s.weight)));
@@ -1607,6 +1766,12 @@ async function renderGraphTab(body, ex) {
       case 'distance': return daySets.reduce((a, s) => a + mToDisplayDist(s.distance), 0);
       case 'totalTime': return daySets.reduce((a, s) => a + s.time, 0) / 60; // minutes
       case 'maxTime': return Math.max(...daySets.map(s => s.time)) / 60; // minutes
+      case 'hardTime': return daySets.reduce((a, s) => a + (s.intensity === 3 ? s.time : 0), 0) / 60;
+      case 'avgIntensity': { // time-weighted, 1 easy … 3 hard
+        const rated = daySets.filter(s => s.intensity > 0 && s.time > 0);
+        const time = rated.reduce((a, s) => a + s.time, 0);
+        return time > 0 ? rated.reduce((a, s) => a + s.intensity * s.time, 0) / time : 0;
+      }
       case 'pace': {
         const dist = daySets.reduce((a, s) => a + mToDisplayDist(s.distance), 0);
         const time = daySets.reduce((a, s) => a + s.time, 0);
@@ -1641,6 +1806,7 @@ async function renderGraphTab(body, ex) {
     maxWeight: getUnit(), e1rm: getUnit(), volume: getUnit(),
     maxReps: 'reps', totalReps: 'reps', maxLevel: '',
     distance: distUnitLabel(), totalTime: '', maxTime: '', pace: `min/${distUnitLabel()}`,
+    hardTime: '', avgIntensity: '1 easy – 3 hard',
   }[pref.metric] || '';
 
   const rangeLabels = {
@@ -1690,12 +1856,12 @@ async function renderGraphTab(body, ex) {
     pref.trendWindow = parseInt(e.target.value, 10);
     renderGraphTab(body, ex);
   };
-  const isTimeMetric = pref.metric === 'totalTime' || pref.metric === 'maxTime';
+  const isTimeMetric = pref.metric === 'totalTime' || pref.metric === 'maxTime' || pref.metric === 'hardTime';
   renderLineChart(body.querySelector('#chart'), points, {
     trend,
     formatValue: isTimeMetric
       ? v => timeToString(v * 60)
-      : v => fmtNum(v, pref.metric === 'pace' ? 1 : v >= 1000 ? 0 : 1),
+      : v => fmtNum(v, pref.metric === 'pace' || pref.metric === 'avgIntensity' ? 1 : v >= 1000 ? 0 : 1),
   });
 }
 
@@ -1727,6 +1893,37 @@ async function renderRecordsTab(body, ex) {
       ${maxTime ? tile('Longest time', timeToString(maxTime.time), maxTime.date) : ''}
       ${bestPace ? tile('Best pace', `${fmtNum(bestPace.pace / 60, 1)} min/${distUnitLabel()}`, bestPace.date) : ''}
     </div></div>`;
+    return;
+  }
+
+  if (ex.type === 'intensity_time') {
+    const info = scoreInfo(sets, ex.type, ex.levelKind);
+    const best = workoutScores(sets, ex.type).reduce((b, p) => (!b || p.score > b.score ? p : b), null);
+    const recs = intensityRecords(sets);
+    const total = sets.reduce((a, s) => a + (s.time || 0), 0);
+    const unsorted = sets.filter(s => !(s.intensity > 0)).length;
+    const rows = recs.map(r => `<tr><td><span class="int-badge int-${r.intensity}">${intensityLabel(r.intensity)}</span></td>
+      <td>${r.longest ? `${timeToString(r.longest.time)}${r.longest.intensity !== r.intensity ? ` <span class="rec-date">(${esc(intensityLabel(r.longest.intensity).toLowerCase())})</span>` : ''}` : '—'}</td>
+      <td class="rec-date">${r.longest ? esc(r.longest.date) : ''}</td>
+      <td>${r.mostInDay ? timeToString(r.mostInDay.time) : '—'}</td></tr>`).join('');
+    body.innerHTML = `
+      <div class="records-wrap">
+      <div class="stat-grid">
+        ${best ? tile('Best Score', esc(scoreDisplay(info, best.score).text), best.date) : ''}
+        <div class="stat-tile">
+          <div class="stat-label">Lifetime</div>
+          <div class="stat-value">${esc(timeToString(total))}</div>
+          <div class="stat-date">${new Set(sets.map(s => s.date)).size} workouts</div>
+        </div>
+      </div>
+      <div class="chart-title">Longest at each intensity</div>
+      <p class="rec-note">A set counts for its own intensity and every easier one: 30 hard minutes also prove 30 at medium. A 🏆 marks a set longer than any before at its intensity or harder. Score = minutes × ${INTENSITY_WEIGHT[1]} easy, × ${INTENSITY_WEIGHT[2]} medium, × ${INTENSITY_WEIGHT[3]} hard, added up for the workout.</p>
+      <table class="rec-table">
+        <thead><tr><th>Intensity</th><th>Longest set</th><th>Date</th><th>Most in a workout</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      ${unsorted ? `<p class="rec-note">${unsorted} set${unsorted === 1 ? ' has' : 's have'} no intensity yet. Sort them from ⋮ → Edit.</p>` : ''}
+      </div>`;
     return;
   }
 
@@ -2461,6 +2658,7 @@ async function applyImport(rows) {
   // previously converted sets.
   rows = rows.map(r => {
     const ex = exByName.get(r.exercise.toLowerCase());
+    if (ex && ex.type === 'intensity_time') return importIntensityRow(ex, r);
     return ex && LEVEL_TYPES.has(ex.type) && ex.levelFrom ? convertToLevel(ex.levelFrom, r) : r;
   });
 
@@ -2492,6 +2690,7 @@ async function applyImport(rows) {
       distance: r.distanceM,
       time: r.timeSec,
       level: r.level || 0,
+      ...(r.intensity ? { intensity: r.intensity } : {}),
       comment: r.comment,
       seq: nextSeq(),
     });

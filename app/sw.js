@@ -21,6 +21,7 @@ const ASSETS = [
   './js/charts.js',
   './js/streaks.js',
   './js/courses.js',
+  './js/intensity.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

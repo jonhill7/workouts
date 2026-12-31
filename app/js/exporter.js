@@ -4,6 +4,7 @@
 import {
   KG_PER_LB, timeToString, LEVEL_TYPES, LEVEL_SOURCES, DEFAULT_LEVEL_SOURCE,
 } from './importer.js';
+import { tagComment } from './intensity.js';
 
 function csvField(v) {
   const s = String(v ?? '');
@@ -34,7 +35,10 @@ export function buildCSV({ sets, exercises, categories, unit }) {
     // Level-tracking exercises: FitNotes has no level column, so the level
     // goes out through the same proxy field its FitNotes data used. Importing
     // this file back converts it to a level again (see convertToLevel).
-    if (LEVEL_TYPES.has(ex.type)) {
+    // Intensity / Time exercises converted from a level type keep the level
+    // on each set; it goes out the same way.
+    const levelOut = LEVEL_TYPES.has(ex.type) || (ex.type === 'intensity_time' && s.level > 0 && LEVEL_SOURCES[ex.levelFrom]);
+    if (levelOut) {
       const src = LEVEL_SOURCES[ex.levelFrom] || LEVEL_SOURCES[DEFAULT_LEVEL_SOURCE[ex.type]];
       const lvl = s.level > 0 ? s.level : '';
       if (src.field === 'weight') {
@@ -55,7 +59,8 @@ export function buildCSV({ sets, exercises, categories, unit }) {
       dist,
       distUnit,
       s.time > 0 ? timeToString(s.time) : '',
-      csvField(s.comment || ''),
+      // FitNotes has no intensity column: it rides in the comment ("[Hard] …").
+      csvField(ex.type === 'intensity_time' ? tagComment(s.intensity, s.comment) : (s.comment || '')),
     ].join(','));
   }
   return lines.join('\r\n') + '\r\n';
